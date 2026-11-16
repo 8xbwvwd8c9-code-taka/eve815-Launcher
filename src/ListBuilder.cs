@@ -8,7 +8,7 @@ namespace EveLauncher
 {
     /// <summary>
     /// list.txt 的 213 字节记录构造 + 加密 + 文件拼装。
-    /// 生成與驗證 815 客戶端使用的加密清單記錄。
+    /// 全部规则来自 T1 逐字节验证（见 I:\815\build\list_codec.py），改动前务必重跑 --selftest。
     /// </summary>
     internal static class ListBuilder
     {
@@ -16,20 +16,8 @@ namespace EveLauncher
         public const int RecordLength = 213;              // 0xD5
         private const int AesBlockBytes = 224;            // ceil(213/16)*16
 
-        /// <summary>清單 AES-128 金鑰由 EVE815_LIST_AES_KEY 環境變數提供。</summary>
-        private static byte[] Key
-        {
-            get
-            {
-                string value = Environment.GetEnvironmentVariable("EVE815_LIST_AES_KEY");
-                if (string.IsNullOrEmpty(value) || value.Length != 16)
-                    throw new InvalidOperationException("EVE815_LIST_AES_KEY 必須是 16 個可列印 ASCII 字元。");
-                for (int i = 0; i < value.Length; i++)
-                    if (value[i] < 0x21 || value[i] > 0x7e)
-                        throw new InvalidOperationException("EVE815_LIST_AES_KEY 必須是 16 個可列印 ASCII 字元。");
-                return Encoding.ASCII.GetBytes(value);
-            }
-        }
+        /// <summary>AES-128-ECB 金钥，815 公版内建。LineageM.exe 那套是 L1mTwsEc8RYi8Gcas，不可混用。</summary>
+        private static readonly byte[] Key = Encoding.ASCII.GetBytes("SrwhsAc5bYk2Gray");
 
         /// <summary>记录 0xD0..0xD4 的常量尾块（不是 0，写 0 会导致密文尾 5 字节不符）。</summary>
         private static readonly byte[] Trailer = { 0xC5, 0x59, 0x0F, 0xFD, 0xB2 };

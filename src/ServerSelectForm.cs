@@ -15,7 +15,7 @@ namespace EveLauncher
     /// <summary>
     /// 自绘选服窗口。
     ///
-    /// 选服窗（独立渲染模式）。
+    /// 视觉参考 L1RHD-Launcher（egui 版）：
     ///   全屏背景图 cover 铺满 → 左侧渐变压暗 → 半透明服务器卡片（圆角 9）
     ///   → 选中项金色实心 + 亮金描边 + 深色字 → 右下角金色主按钮 148×48。
     ///
@@ -24,7 +24,7 @@ namespace EveLauncher
     /// </summary>
     internal sealed class ServerSelectForm : Form
     {
-        // ---- 配色 ----
+        // ---- 配色（取自 L1RHD theme.rs / widgets.rs）----
         private static readonly Color CBgFallback = Color.FromArgb(214, 196, 170);
         private static readonly Color CCardFill = Color.FromArgb(175, 10, 12, 16);
         private static readonly Color CTitleText = Color.FromArgb(190, 186, 178);

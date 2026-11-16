@@ -233,7 +233,7 @@ namespace EveLauncher
             }
         }
 
-        // ---- 凭据保护 ----
+        // ---- 凭据（ADR §4：不得明文落盘） ----------------------------------
 
         private static string ResolvePassword(Config cfg)
         {

@@ -194,7 +194,7 @@ namespace EveLauncher
             }
         }
 
-        // ---- 仅起服务 ----
+        // ---- 仅起服务（T3/T6 手工验证用） ----------------------------------
 
         private static int ServeOnly(Config cfg, string[] args)
         {

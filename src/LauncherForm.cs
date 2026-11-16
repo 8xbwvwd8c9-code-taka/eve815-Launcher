@@ -24,7 +24,8 @@ namespace EveLauncher
     /// </summary>
     internal sealed class LauncherForm : Form
     {
-        // ---- 配色 ----
+        // ---- 配色（取自 L1RHD theme.rs / widgets.rs，與 ServerSelectForm 一致）----
+        // 20261104 UI 改版：面板不再填色也不再有標題文字，CCardFill／CPanelFill／CTitleText／CStatusText 已無人使用，一併移除。
         private static readonly Color CBgFallback = Color.FromArgb(214, 196, 170);
         private static readonly Color CItemNormal = Color.FromArgb(58, 60, 68);
         private static readonly Color CItemBorder = Color.FromArgb(110, 112, 120);
@@ -45,7 +46,7 @@ namespace EveLauncher
         private const int PadY = 16;
         private const int CardPad = 12;
         private const int LeftCardW = 280;
-        private const int RowH = 22;
+        private const int RowH = 22;    // 20261103 UI 改版：寬度持平，高度去掉一半少一點（38→22）
         private const int RowGap = 6;
         private const int BtnW = 184;
         private const int BtnH = 50;
@@ -156,7 +157,7 @@ namespace EveLauncher
         {
             Rectangle c = LeftCard;
             int x = c.X + S(CardPad);
-            // 按鈕從卡片上緣內距開始排列。
+            // 20261104 UI 改版：標題文字已移除，按鈕直接從卡片上緣的內距開始排。
             int y = c.Y + S(CardPad) + i * (S(RowH) + S(RowGap));
             return new Rectangle(x, y, c.Width - S(CardPad) * 2, S(RowH));
         }
@@ -234,7 +235,8 @@ namespace EveLauncher
             g.Clear(CBgFallback);
 
             DrawBackground(g);
-            // 只繪製伺服器按鈕、主按鈕與關閉鈕。
+            // 20261104 UI 改版：依使用者要求只留按鈕與背景圖，面板描邊、右側面板、進度條一併移除；
+            // 畫面上剩下的可視元素只有伺服器按鈕、主按鈕與關閉鈕。
             for (int i = 0; i < _servers.Count; i++) DrawRow(g, i);
             DrawButton(g);
             DrawClose(g);
@@ -258,7 +260,8 @@ namespace EveLauncher
                     g.FillRectangle(br, full);
             }
 
-            // 背景不加壓暗漸層；關閉鈕使用深色筆畫。
+            // 20261104 UI 改版：依使用者要求，頂部與底部的漸層壓暗帶一併拿掉，
+            // 畫面上不再有任何半透明黑；關閉鈕改用深色筆畫維持可見度。
         }
 
         private void DrawRow(Graphics g, int i)
@@ -538,7 +541,10 @@ namespace EveLauncher
                 }
                 catch (Exception ex)
                 {
-                    // 狀態訊息不繪製在主介面；另用對話框顯示啟動錯誤。
+                    // 20261104：主介面已依使用者要求移除全部文字繪製，SetStatus 寫入的內容在畫面上
+                    // 沒有任何顯示點，啟動鏈一旦拋例外就變成「按了沒反應、也查不到原因」。
+                    // 因此這裡除了寫入日誌（完整含堆疊）之外，另行彈出錯誤對話框；
+                    // 畫面上仍不加入任何狀態文字，維持極簡外觀。
                     Logger.Error("啟動鏈異常：" + ex);
                     Marshal(() =>
                     {
@@ -677,7 +683,9 @@ namespace EveLauncher
 
         private void StartProbe()
         {
-            // 表單隱藏時暫停伺服器探測；重新顯示後由計時器恢復。
+            // BUG-493：啟動遊戲後表單只 Hide() 未關閉，_probeTimer 仍每 5 秒用真 TcpClient 打遊戲埠，
+            // 服務端就每 5 秒記一對「連線／中斷」。隱藏期間直接跳過探測；
+            // 遊戲結束回途已有 Show()，恢復可見後 5 秒內自動接上，離線翻紅不受影響。 (Qoder - 3.8 Flash)
             if (!Visible) return;
             if (_servers.Count == 0) return;
             int gen = ++_probeGen;

@@ -361,7 +361,14 @@ namespace EveLauncher
             0xC3                    // ret
         };
 
-        // FIX: [CAND-261C78990D036C14] zone3.xml 缺少巢狀字串物件時回傳空字串 - [已修復但未實機測試]
+        // FIX: zone3.xml 巢狀字串空物件 → EIP 0x6C6A4A
+        // 2026-11-06：dump 17:07 回傳位址 0x70B019 證明圖鑑傳送路徑走 0x70B014，
+        // 舊版只攔 0x769422 一處；凡「call 0x6C6A40; mov ecx,eax; call 0x4273E0」皆需改導 helper。
+        private const long ZoneTextGetterHelperVa = 0x4C3960;
+        private const long ZoneTextCStringHelperVa = 0x4C3640;
+        private const long ZoneTextGetterOriginalVa = 0x6C6A40;
+        private const long ZoneTextCStringOriginalVa = 0x4273E0;
+
         private static readonly byte[] ZoneTextGetterHelperBytes =
         {
             0x85, 0xC9,             // test ecx, ecx
@@ -380,18 +387,23 @@ namespace EveLauncher
             0xE9, 0x91, 0x3D, 0xF6, 0xFF // jmp 0x4273E0
         };
 
-        private static readonly byte[] ZoneTextCallSites =
+        /// <summary>
+        /// 與 0x4273E0 c_str 成對的 call-site（含圖鑑卡 0x70B014）。
+        /// 其他 c_str（0x5234A0／0x429F80）僅改導 getter 5 bytes，避免誤改異型呼叫。
+        /// </summary>
+        private static readonly long[] ZoneTextPattern12CallSites =
         {
-            0xE8, 0x39, 0xA5, 0xD5, 0xFF, // call 0x4C3960
-            0x8B, 0xC8,                   // mov ecx, eax
-            0xE8, 0x12, 0xA2, 0xD5, 0xFF  // call 0x4C3640
+            0x70B014, 0x70BBB2, 0x70D289, 0x70D8C5, 0x70D91F,
+            0x71FE62, 0x71FEBC, 0x720032, 0x72008C,
+            0x72653A, 0x726964, 0x728070,
+            0x767CE5, 0x769422
         };
 
-        private static readonly byte[] ZoneTextCallSitesOriginalBytes =
+        /// <summary>僅 call 0x6C6A40（5 bytes），無成對 0x4273E0。</summary>
+        private static readonly long[] ZoneTextGetterOnlyCallSites =
         {
-            0xE8, 0x19, 0xD6, 0xF5, 0xFF, // call 0x6C6A40
-            0x8B, 0xC8,                   // mov ecx, eax
-            0xE8, 0xB2, 0xDF, 0xCB, 0xFF  // call 0x4273E0
+            0x69D180, 0x6A9239, 0x6BA6D5, 0x6BDF7B,
+            0x6B1C61, 0x6B1C71, 0x6BA6A9, 0x6BA6B9, 0x6BDF4F, 0x6BDF5F
         };
 
         private const long NullVtableResultCallSiteVa = 0x10453D0;
@@ -433,20 +445,62 @@ namespace EveLauncher
             VerifyPatchBytes(hProc, npcGuardVa, Int3Bytes(NpcInfoNullGuardBytes.Length), "NPC info guard code cave");
             for (int i = 0; i < npcCallSiteVas.Length; i++)
                 VerifyPatchBytes(hProc, npcCallSiteVas[i], BuildRelativeCallPatch(npcCallSiteVas[i], patchVa, 5), "NPC info getter call site");
-            VerifyPatchBytes(hProc, 0x4C3960, Int3Bytes(ZoneTextGetterHelperBytes.Length), "zone text getter code cave");
-            VerifyPatchBytes(hProc, 0x4C3640, Int3Bytes(ZoneTextCStringHelperBytes.Length), "zone text string code cave");
-            VerifyPatchBytes(hProc, 0x769422, ZoneTextCallSitesOriginalBytes, "zone3 call site");
+            VerifyPatchBytes(hProc, ZoneTextGetterHelperVa, Int3Bytes(ZoneTextGetterHelperBytes.Length), "zone text getter code cave");
+            VerifyPatchBytes(hProc, ZoneTextCStringHelperVa, Int3Bytes(ZoneTextCStringHelperBytes.Length), "zone text string code cave");
+            for (int i = 0; i < ZoneTextPattern12CallSites.Length; i++)
+            {
+                long siteVa = ZoneTextPattern12CallSites[i];
+                VerifyPatchBytes(hProc, siteVa, BuildZoneTextPattern12Original(siteVa), "zone3 P12 call site");
+            }
+            for (int i = 0; i < ZoneTextGetterOnlyCallSites.Length; i++)
+            {
+                long siteVa = ZoneTextGetterOnlyCallSites[i];
+                VerifyPatchBytes(hProc, siteVa, BuildRelativeCallPatch(siteVa, ZoneTextGetterOriginalVa, 5), "zone3 getter-only call site");
+            }
             VerifyPatchBytes(hProc, NullVtableResultHelperVa, Int3Bytes(NullVtableResultGuardBytes.Length), "null vtable guard code cave");
             VerifyPatchBytes(hProc, NullVtableResultCallSiteVa, NullVtableResultOriginalBytes, "null vtable call site");
 
             ApplyPatch(hProc, npcGuardVa, NpcInfoNullGuardBytes);
             for (int i = 0; i < npcCallSiteVas.Length; i++)
                 ApplyPatch(hProc, npcCallSiteVas[i], npcCallSitePatches[i]);
-            ApplyPatch(hProc, 0x4C3960, ZoneTextGetterHelperBytes);
-            ApplyPatch(hProc, 0x4C3640, ZoneTextCStringHelperBytes);
-            ApplyPatch(hProc, 0x769422, ZoneTextCallSites);
+            ApplyPatch(hProc, ZoneTextGetterHelperVa, ZoneTextGetterHelperBytes);
+            ApplyPatch(hProc, ZoneTextCStringHelperVa, ZoneTextCStringHelperBytes);
+            for (int i = 0; i < ZoneTextPattern12CallSites.Length; i++)
+            {
+                long siteVa = ZoneTextPattern12CallSites[i];
+                ApplyPatch(hProc, siteVa, BuildZoneTextPattern12Patch(siteVa));
+            }
+            for (int i = 0; i < ZoneTextGetterOnlyCallSites.Length; i++)
+            {
+                long siteVa = ZoneTextGetterOnlyCallSites[i];
+                ApplyPatch(hProc, siteVa, BuildRelativeCallPatch(siteVa, ZoneTextGetterHelperVa, 5));
+            }
             ApplyPatch(hProc, NullVtableResultHelperVa, NullVtableResultGuardBytes);
             ApplyPatch(hProc, NullVtableResultCallSiteVa, nullVtableCallPatch);
+        }
+
+        private static byte[] BuildZoneTextPattern12Original(long siteVa)
+        {
+            var bytes = new byte[12];
+            byte[] callGetter = BuildRelativeCallPatch(siteVa, ZoneTextGetterOriginalVa, 5);
+            Array.Copy(callGetter, 0, bytes, 0, 5);
+            bytes[5] = 0x8B;
+            bytes[6] = 0xC8;
+            byte[] callCstr = BuildRelativeCallPatch(siteVa + 7, ZoneTextCStringOriginalVa, 5);
+            Array.Copy(callCstr, 0, bytes, 7, 5);
+            return bytes;
+        }
+
+        private static byte[] BuildZoneTextPattern12Patch(long siteVa)
+        {
+            var bytes = new byte[12];
+            byte[] callGetter = BuildRelativeCallPatch(siteVa, ZoneTextGetterHelperVa, 5);
+            Array.Copy(callGetter, 0, bytes, 0, 5);
+            bytes[5] = 0x8B;
+            bytes[6] = 0xC8;
+            byte[] callCstr = BuildRelativeCallPatch(siteVa + 7, ZoneTextCStringHelperVa, 5);
+            Array.Copy(callCstr, 0, bytes, 7, 5);
+            return bytes;
         }
 
         private static byte[] BuildRelativeCallPatch(long callVa, long targetVa, int length)
@@ -624,7 +678,7 @@ namespace EveLauncher
         private static ServerEntry PickServer(List<ServerEntry> servers)
         {
             // 自绘界面（ServerSelectForm）：全屏背景图 + 左侧半透明服务器卡片 +
-            // 金色選中項與右下角「開始遊戲」按鈕。
+            // 金色选中项 + 右下角「開始遊戲」。视觉参考 L1RHD-Launcher。
             return ServerSelectForm.Pick(servers, 0);
         }
     }

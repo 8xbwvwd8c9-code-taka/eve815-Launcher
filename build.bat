@@ -13,8 +13,8 @@ if errorlevel 1 goto :fail
 
 echo.
 echo 完成：
-echo   正式版  bin\Release\net48\LinLauncher.exe
-echo   测试版  bin\test\LinLauncher.exe
+echo   正式版  bin\Release\net48\EveLauncher.exe
+echo   测试版  bin\test\EveLauncher.exe
 exit /b 0
 
 :fail
