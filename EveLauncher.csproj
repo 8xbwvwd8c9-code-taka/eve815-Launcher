@@ -13,6 +13,9 @@
     <!-- 只在 WinExe 正式版内嵌提权清单；控制台测试变体改用免提权但保留 DPI 感知的清单 -->
     <ApplicationManifest Condition="'$(EmbedAdminManifest)'!='false'">app.manifest</ApplicationManifest>
     <ApplicationManifest Condition="'$(EmbedAdminManifest)'=='false'">app.preview.manifest</ApplicationManifest>
+    <!-- 執行檔圖示：由 assets\LinLauncher.ico 內嵌，視窗圖示透過
+         Icon.ExtractAssociatedIcon(Application.ExecutablePath) 自動沿用 -->
+    <ApplicationIcon>assets\LinLauncher.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="src\*.cs" />
