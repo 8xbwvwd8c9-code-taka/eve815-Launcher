@@ -34,6 +34,9 @@ namespace EveLauncher
                     return 0;
                 }
 
+                if (Config.HasFlag(args, "--selftest-update"))
+                    return SelfTestUpdate();
+
                 Config cfg = Config.Load(args);
                 Logger.Init(cfg.LogPath, Config.HasFlag(args, "--verbose"));
                 Logger.Info("配置 " + cfg.ConfigPath + " profile=" + cfg.Profile);
@@ -105,9 +108,24 @@ namespace EveLauncher
             int self = ApplySelfUpdate(cfg);
             if (self >= 0) return self;
 
+            string mutexName = @"Local\" + AppName + "." + cfg.Profile;
+            bool waitRelease = Config.HasFlag(cfg.Args, "--self-restart");
+            bool restartAfterExit = false;
+
             bool createdNew;
-            using (var mutex = new Mutex(true, @"Local\" + AppName + "." + cfg.Profile, out createdNew))
+            var mutex = new Mutex(true, mutexName, out createdNew);
+            try
             {
+                if (!createdNew && waitRelease)
+                {
+                    for (int i = 0; i < 30 && !createdNew; i++)
+                    {
+                        mutex.Dispose();
+                        Thread.Sleep(100);
+                        mutex = new Mutex(true, mutexName, out createdNew);
+                    }
+                }
+
                 if (!createdNew)
                 {
                     Logger.Warn("已有同 profile 的实例在运行，退出");
@@ -121,14 +139,56 @@ namespace EveLauncher
                 CleanupTemp(cfg);
 
                 // 更新檢查 / 下載 / 套用全部交由主介面右下角狀態機驅動
-                // （一開始顯示「檢查更新檔」→ 無更新「開始遊戲」；有更新則
-                //  「下載更新中」→「下載完畢開始更新」→ 啟動吞檔器 →「開始遊戲」）。
                 Logger.Info("---- 顯示主介面 ----");
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
-                Application.Run(new LauncherForm(cfg));
-                return 0;
+                var form = new LauncherForm(cfg);
+                Application.Run(form);
+                restartAfterExit = form.RestartRequested;
             }
+            finally
+            {
+                if (createdNew)
+                {
+                    try { mutex.ReleaseMutex(); } catch (Exception) { }
+                }
+                mutex.Dispose();
+            }
+
+            if (restartAfterExit)
+            {
+                try
+                {
+                    string exe = FtpUpdater.SelfExePath;
+                    string forwarded = ForwardArgsWithoutRestartFlag(cfg.Args);
+                    Logger.Info("重啟以套用啟動器自更新：" + exe);
+                    Process.Start(new ProcessStartInfo
+                    {
+                        FileName = exe,
+                        Arguments = string.IsNullOrEmpty(forwarded) ? "--self-restart" : (forwarded + " --self-restart"),
+                        UseShellExecute = false
+                    });
+                }
+                catch (Exception ex)
+                {
+                    Logger.Error("自更新重啟失敗：" + ex.Message);
+                    MessageBox.Show("更新檔已就緒，請手動重新開啟登入器以套用新版。",
+                                    AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+            }
+            return 0;
+        }
+
+        private static string ForwardArgsWithoutRestartFlag(string[] args)
+        {
+            if (args == null || args.Length == 0) return string.Empty;
+            var kept = new List<string>();
+            foreach (var a in args)
+            {
+                if (!string.Equals(a, "--self-restart", StringComparison.OrdinalIgnoreCase))
+                    kept.Add(a);
+            }
+            return string.Join(" ", kept.ToArray());
         }
 
         /// <summary>
@@ -157,7 +217,11 @@ namespace EveLauncher
             foreach (var c in candidates)
                 if (File.Exists(c)) { newPath = c; break; }
 
-            if (newPath == null) return -1;
+            if (newPath == null)
+            {
+                TryDelete(running + ".bak");
+                return -1;
+            }
 
             try
             {
@@ -464,6 +528,251 @@ namespace EveLauncher
 
             Console.WriteLine(fail == 0 ? "== 全部通过 ==" : "== 失败 " + fail + " 项 ==");
             return fail == 0 ? 0 : 3;
+        }
+
+        // ---- 自動更新單元與端到端自測 (--selftest-update) ----------------
+
+        private static int SelfTestUpdate()
+        {
+            ConsoleBridge.Ensure();
+            int fail = 0;
+            string root = Path.Combine(Path.GetTempPath(), "EveLauncher_UpdateTest_" + Process.GetCurrentProcess().Id);
+            try
+            {
+                if (Directory.Exists(root)) Directory.Delete(root, true);
+                string clientDir = Path.Combine(root, "client");
+                string remoteDir = Path.Combine(root, "ftp_root");
+                Directory.CreateDirectory(clientDir);
+                Directory.CreateDirectory(Path.Combine(remoteDir, "Text"));
+
+                // 1) ParseManifest 測試（UTF-8 + POSIX 斜線正規化 + 防跳脫）
+                string okManifest = "[main]\ncount=2\n[update]\nfile_0=Text/npc-01.html\nmd5_0=0123456789abcdef0123456789abcdef\nfile_1=change.pak\nmd5_1=fedcba9876543210fedcba9876543210\n";
+                var parsed = FtpUpdater.ParseManifest(okManifest);
+                if (parsed.Count != 2 || parsed[0].File != Path.Combine("Text", "npc-01.html") || parsed[0].RemoteFile != "Text/npc-01.html")
+                {
+                    fail++;
+                    Console.WriteLine("[U1] FAIL ParseManifest path normalize");
+                }
+                else Console.WriteLine("[U1] PASS ParseManifest");
+
+                bool rejectedTraversal = false;
+                try { FtpUpdater.ParseManifest("[main]\ncount=1\n[update]\nfile_0=../evil.exe\nmd5_0=0123456789abcdef0123456789abcdef\n"); }
+                catch (InvalidDataException) { rejectedTraversal = true; }
+                if (!rejectedTraversal) { fail++; Console.WriteLine("[U2] FAIL traversal guard"); }
+                else Console.WriteLine("[U2] PASS traversal guard");
+
+                // 2) 準備遠端測試檔與本地舊檔（包含 SelfExeName 同 MD5 跳過驗證）
+                byte[] pakNew = Encoding.UTF8.GetBytes("NEW_CHANGE_PAK_CONTENT_V2");
+                byte[] txtNew = Encoding.UTF8.GetBytes("<html>hello 815</html>");
+                File.WriteAllBytes(Path.Combine(remoteDir, "change.pak"), pakNew);
+                File.WriteAllBytes(Path.Combine(remoteDir, "Text", "npc-01.html"), txtNew);
+                File.WriteAllBytes(Path.Combine(clientDir, "change.pak"), Encoding.UTF8.GetBytes("OLD_PAK"));
+
+                string selfMd5 = Deployer.Md5(FtpUpdater.SelfExePath);
+                string pakMd5 = Deployer.Md5(Path.Combine(remoteDir, "change.pak"));
+                string txtMd5 = Deployer.Md5(Path.Combine(remoteDir, "Text", "npc-01.html"));
+
+                string remoteManifest = string.Format(
+                    "[main]\ncount=3\n[update]\nfile_0={0}\nmd5_0={1}\nfile_1=change.pak\nmd5_1={2}\nfile_2=Text/npc-01.html\nmd5_2={3}\n",
+                    FtpUpdater.SelfExeName, selfMd5, pakMd5, txtMd5);
+                File.WriteAllText(Path.Combine(remoteDir, "update.txt"), remoteManifest, new UTF8Encoding(false));
+
+                // 3) 本機迴環被動式 FTP 伺服器端到端測試
+                int ftpPort;
+                using (var ftp = StartLoopbackFtp(remoteDir, out ftpPort))
+                {
+                    var testCfg = new Config
+                    {
+                        ClientDir = clientDir,
+                        MasterDir = clientDir,
+                        FtpHost = "127.0.0.1",
+                        FtpPort = ftpPort,
+                        FtpUser = "anonymous",
+                        RemoteDir = "/",
+                        Manifest = "update.txt",
+                        Timeout = 5,
+                        Retry = 1,
+                        UpdateEnable = true,
+                        SelfUpdate = true
+                    };
+
+                    var todo = FtpUpdater.CheckForUpdates(testCfg);
+                    // SelfExeName MD5 一致，應被跳過，只剩 2 筆
+                    if (todo.Count != 2)
+                    {
+                        fail++;
+                        Console.WriteLine("[U3] FAIL CheckForUpdates expected 2, got " + todo.Count);
+                    }
+                    else Console.WriteLine("[U3] PASS CheckForUpdates (SelfExe MD5 skip + diff count=2)");
+
+                    string pathsFile = FtpUpdater.DownloadUpdates(testCfg, todo, null);
+                    bool selfUpdated = Patcher.ApplyStagedUpdates(testCfg, pathsFile);
+                    if (selfUpdated) { fail++; Console.WriteLine("[U4] FAIL unexpected selfUpdated=true"); }
+                    else if (!File.Exists(Path.Combine(clientDir, "Text", "npc-01.html")) ||
+                             Deployer.Md5(Path.Combine(clientDir, "change.pak")) != pakMd5 ||
+                             Deployer.Md5(Path.Combine(clientDir, "Text", "npc-01.html")) != txtMd5)
+                    {
+                        fail++;
+                        Console.WriteLine("[U4] FAIL applied file contents/MD5 mismatch");
+                    }
+                    else Console.WriteLine("[U4] PASS FTP DownloadUpdates + Patcher subdir apply");
+
+                    // 4) 再檢查一次：應全部一致，待更新數量為 0
+                    var todo2 = FtpUpdater.CheckForUpdates(testCfg);
+                    if (todo2.Count != 0)
+                    {
+                        fail++;
+                        Console.WriteLine("[U5] FAIL second CheckForUpdates expected 0, got " + todo2.Count);
+                    }
+                    else Console.WriteLine("[U5] PASS idempotent re-check (0 pending)");
+
+                    // 5) 回滾測試：鎖住目標檔案觸發 Patcher 失敗，驗證先套用的檔案完整回滾
+                    string rollRoot = Path.Combine(root, "rollback_test");
+                    string rollStage = Path.Combine(rollRoot, ".update");
+                    Directory.CreateDirectory(rollStage);
+                    string fA = Path.Combine(rollRoot, "a.dat");
+                    string fB = Path.Combine(rollRoot, "b.dat");
+                    File.WriteAllText(fA, "ORIGINAL_A");
+                    File.WriteAllText(fB, "ORIGINAL_B");
+                    string pA = Path.Combine(rollStage, "a.part");
+                    string pB = Path.Combine(rollStage, "b.part");
+                    File.WriteAllText(pA, "NEW_A");
+                    File.WriteAllText(pB, "NEW_B");
+                    string rPaths = Path.Combine(rollStage, "update.paths");
+                    File.WriteAllText(rPaths, pA + "|a.dat\n" + pB + "|b.dat\n", new UTF8Encoding(false));
+
+                    bool caughtLockError = false;
+                    using (var lockStream = new FileStream(fB, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                    {
+                        try
+                        {
+                            Patcher.ApplyStagedUpdates(new Config { ClientDir = rollRoot }, rPaths);
+                        }
+                        catch (Exception)
+                        {
+                            caughtLockError = true;
+                        }
+                    }
+                    bool rolledBack = caughtLockError && File.ReadAllText(fA) == "ORIGINAL_A" && File.ReadAllText(fB) == "ORIGINAL_B";
+                    if (!rolledBack) { fail++; Console.WriteLine("[U6] FAIL rollback did not restore a.dat/b.dat"); }
+                    else Console.WriteLine("[U6] PASS Patcher atomic rollback");
+                }
+            }
+            catch (Exception ex)
+            {
+                fail++;
+                Console.WriteLine("[U*] FAIL exception: " + ex);
+            }
+            finally
+            {
+                try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch (Exception) { }
+            }
+
+            Console.WriteLine(fail == 0 ? "== 自動更新自測全部通過 ==" : "== 自動更新自測失敗 " + fail + " 項 ==");
+            return fail == 0 ? 0 : 4;
+        }
+
+        private static IDisposable StartLoopbackFtp(string rootDir, out int port)
+        {
+            var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+            listener.Start();
+            port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+            var cts = new CancellationTokenSource();
+            var t = new Thread(() =>
+            {
+                while (!cts.IsCancellationRequested)
+                {
+                    System.Net.Sockets.TcpClient ctrl;
+                    try { ctrl = listener.AcceptTcpClient(); }
+                    catch (Exception) { break; }
+                    ThreadPool.QueueUserWorkItem(_ => HandleLoopbackFtpClient(ctrl, rootDir));
+                }
+            }) { IsBackground = true };
+            t.Start();
+            return new ActionDisposable(() => { cts.Cancel(); try { listener.Stop(); } catch (Exception) { } });
+        }
+
+        private static void HandleLoopbackFtpClient(System.Net.Sockets.TcpClient ctrl, string rootDir)
+        {
+            using (ctrl)
+            using (var ns = ctrl.GetStream())
+            using (var sr = new StreamReader(ns, Encoding.UTF8))
+            using (var sw = new StreamWriter(ns, Encoding.ASCII) { AutoFlush = true, NewLine = "\r\n" })
+            {
+                sw.WriteLine("220 EveLauncher Loopback FTP Ready");
+                System.Net.Sockets.TcpListener pasvListener = null;
+                long restartOffset = 0;
+                string line;
+                while ((line = sr.ReadLine()) != null)
+                {
+                    int sp = line.IndexOf(' ');
+                    string cmd = (sp < 0 ? line : line.Substring(0, sp)).ToUpperInvariant();
+                    string arg = sp < 0 ? "" : line.Substring(sp + 1).Trim();
+
+                    if (cmd == "USER") sw.WriteLine("331 User OK");
+                    else if (cmd == "PASS") sw.WriteLine("230 Login OK");
+                    else if (cmd == "TYPE" || cmd == "OPTS") sw.WriteLine("200 OK");
+                    else if (cmd == "PWD") sw.WriteLine("257 \"/\" is current directory");
+                    else if (cmd == "CWD") sw.WriteLine("250 OK");
+                    else if (cmd == "REST")
+                    {
+                        long.TryParse(arg, out restartOffset);
+                        sw.WriteLine("350 Restarting at " + restartOffset);
+                    }
+                    else if (cmd == "PASV")
+                    {
+                        if (pasvListener != null) { try { pasvListener.Stop(); } catch (Exception) { } }
+                        pasvListener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+                        pasvListener.Start();
+                        int p = ((System.Net.IPEndPoint)pasvListener.LocalEndpoint).Port;
+                        sw.WriteLine(string.Format("227 Entering Passive Mode (127,0,0,1,{0},{1})", p >> 8, p & 0xFF));
+                    }
+                    else if (cmd == "SIZE" || cmd == "RETR")
+                    {
+                        string rel = Uri.UnescapeDataString(arg.TrimStart('/')).Replace('/', Path.DirectorySeparatorChar);
+                        string full = Path.GetFullPath(Path.Combine(rootDir, rel));
+                        if (!File.Exists(full))
+                        {
+                            sw.WriteLine("550 File not found");
+                            continue;
+                        }
+                        if (cmd == "SIZE")
+                        {
+                            sw.WriteLine("213 " + new FileInfo(full).Length);
+                            continue;
+                        }
+                        sw.WriteLine("150 Opening BINARY mode data connection");
+                        using (var data = pasvListener.AcceptTcpClient())
+                        using (var ds = data.GetStream())
+                        using (var fs = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.Read))
+                        {
+                            if (restartOffset > 0 && restartOffset < fs.Length) fs.Seek(restartOffset, SeekOrigin.Begin);
+                            restartOffset = 0;
+                            fs.CopyTo(ds);
+                        }
+                        try { pasvListener.Stop(); } catch (Exception) { }
+                        pasvListener = null;
+                        sw.WriteLine("226 Transfer complete");
+                    }
+                    else if (cmd == "QUIT")
+                    {
+                        sw.WriteLine("221 Bye");
+                        break;
+                    }
+                    else
+                    {
+                        sw.WriteLine("502 Command not implemented");
+                    }
+                }
+                if (pasvListener != null) { try { pasvListener.Stop(); } catch (Exception) { } }
+            }
+        }
+
+        private sealed class ActionDisposable : IDisposable
+        {
+            private readonly Action _act;
+            public ActionDisposable(Action act) { _act = act; }
+            public void Dispose() { _act(); }
         }
 
         private static string Join(List<int> xs)

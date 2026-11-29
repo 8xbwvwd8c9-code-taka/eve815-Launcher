@@ -53,6 +53,10 @@ namespace EveLauncher
         private static extern bool WriteProcessMemory(IntPtr hProcess, IntPtr lpBaseAddress,
             byte[] lpBuffer, uint nSize, IntPtr lpNumberOfBytesWritten);
 
+        [DllImport("kernel32.dll", EntryPoint = "WriteProcessMemory", SetLastError = true)]
+        private static extern bool WriteProcessMemoryWithCount(IntPtr hProcess, IntPtr lpBaseAddress,
+            byte[] lpBuffer, uint nSize, out IntPtr lpNumberOfBytesWritten);
+
         [DllImport("kernel32.dll", CharSet = CharSet.Ansi, SetLastError = true)]
         private static extern IntPtr GetProcAddress(IntPtr hModule, string lpProcName);
 
@@ -280,7 +284,7 @@ namespace EveLauncher
                 if (cfg.OvInject != "0")
                     VerifyInjection((int)pi.dwProcessId);
 
-                // 5a. 客户端补丁（等壳解开后再写；失败只告警，不阻断启动）
+                // 5a. 客户端补丁（等壳解开后再写；失败时停止客户端）
                 if (cfg.PatchEnable)
                 {
                     try
@@ -291,7 +295,10 @@ namespace EveLauncher
                     }
                     catch (Exception ex)
                     {
-                        Logger.Warn("客户端补丁失败（不影响启动）：" + ex.Message);
+                        Logger.Error("客户端补丁失败，停止客户端：" + ex.Message);
+                        if (!TerminateProcess(pi.hProcess, 1))
+                            Logger.Error("客户端补丁失败后终止客户端失败（err=" + Marshal.GetLastWin32Error() + "）");
+                        return 1;
                     }
                 }
 
@@ -428,55 +435,121 @@ namespace EveLauncher
             0xC3                    // ret
         };
 
+        private sealed class PatchOperation
+        {
+            internal readonly long Address;
+            internal readonly string Description;
+            internal readonly byte[] ExpectedBytes;
+            internal readonly byte[] PatchBytes;
+
+            internal PatchOperation(long address, string description, byte[] expectedBytes, byte[] patchBytes)
+            {
+                Address = address;
+                Description = description;
+                ExpectedBytes = expectedBytes;
+                PatchBytes = patchBytes;
+            }
+        }
+
         internal static void ApplyPatches(IntPtr hProc, long patchVa)
         {
-            long npcGuardVa = patchVa + 0x11;
-            var npcCallSiteVas = new long[NpcInfoGetterCallSiteOffsets.Length];
-            var npcCallSitePatches = new byte[NpcInfoGetterCallSiteOffsets.Length][];
-            for (int i = 0; i < NpcInfoGetterCallSiteOffsets.Length; i++)
-            {
-                npcCallSiteVas[i] = patchVa + NpcInfoGetterCallSiteOffsets[i];
-                npcCallSitePatches[i] = BuildRelativeCallPatch(npcCallSiteVas[i], npcGuardVa, 5);
-            }
+            ApplyPatchBatch(hProc, BuildPatchPlan(patchVa));
+        }
 
+        private static PatchOperation[] BuildPatchPlan(long patchVa)
+        {
+            long npcGuardVa = patchVa + 0x11;
             byte[] nullVtableCallPatch = BuildRelativeCallPatch(
                 NullVtableResultCallSiteVa, NullVtableResultHelperVa, NullVtableResultOriginalBytes.Length);
+            var operations = new List<PatchOperation>();
 
-            VerifyPatchBytes(hProc, npcGuardVa, Int3Bytes(NpcInfoNullGuardBytes.Length), "NPC info guard code cave");
-            for (int i = 0; i < npcCallSiteVas.Length; i++)
-                VerifyPatchBytes(hProc, npcCallSiteVas[i], BuildRelativeCallPatch(npcCallSiteVas[i], patchVa, 5), "NPC info getter call site");
-            VerifyPatchBytes(hProc, ZoneTextGetterHelperVa, Int3Bytes(ZoneTextGetterHelperBytes.Length), "zone text getter code cave");
-            VerifyPatchBytes(hProc, ZoneTextCStringHelperVa, Int3Bytes(ZoneTextCStringHelperBytes.Length), "zone text string code cave");
+            operations.Add(new PatchOperation(npcGuardVa, "NPC info guard code cave",
+                Int3Bytes(NpcInfoNullGuardBytes.Length), NpcInfoNullGuardBytes));
+            for (int i = 0; i < NpcInfoGetterCallSiteOffsets.Length; i++)
+            {
+                long siteVa = patchVa + NpcInfoGetterCallSiteOffsets[i];
+                operations.Add(new PatchOperation(siteVa, "NPC info getter call site",
+                    BuildRelativeCallPatch(siteVa, patchVa, 5), BuildRelativeCallPatch(siteVa, npcGuardVa, 5)));
+            }
+            operations.Add(new PatchOperation(ZoneTextGetterHelperVa, "zone text getter code cave",
+                Int3Bytes(ZoneTextGetterHelperBytes.Length), ZoneTextGetterHelperBytes));
+            operations.Add(new PatchOperation(ZoneTextCStringHelperVa, "zone text string code cave",
+                Int3Bytes(ZoneTextCStringHelperBytes.Length), ZoneTextCStringHelperBytes));
             for (int i = 0; i < ZoneTextPattern12CallSites.Length; i++)
             {
                 long siteVa = ZoneTextPattern12CallSites[i];
-                VerifyPatchBytes(hProc, siteVa, BuildZoneTextPattern12Original(siteVa), "zone3 P12 call site");
+                operations.Add(new PatchOperation(siteVa, "zone3 P12 call site",
+                    BuildZoneTextPattern12Original(siteVa), BuildZoneTextPattern12Patch(siteVa)));
             }
             for (int i = 0; i < ZoneTextGetterOnlyCallSites.Length; i++)
             {
                 long siteVa = ZoneTextGetterOnlyCallSites[i];
-                VerifyPatchBytes(hProc, siteVa, BuildRelativeCallPatch(siteVa, ZoneTextGetterOriginalVa, 5), "zone3 getter-only call site");
+                operations.Add(new PatchOperation(siteVa, "zone3 getter-only call site",
+                    BuildRelativeCallPatch(siteVa, ZoneTextGetterOriginalVa, 5),
+                    BuildRelativeCallPatch(siteVa, ZoneTextGetterHelperVa, 5)));
             }
-            VerifyPatchBytes(hProc, NullVtableResultHelperVa, Int3Bytes(NullVtableResultGuardBytes.Length), "null vtable guard code cave");
-            VerifyPatchBytes(hProc, NullVtableResultCallSiteVa, NullVtableResultOriginalBytes, "null vtable call site");
+            operations.Add(new PatchOperation(NullVtableResultHelperVa, "null vtable guard code cave",
+                Int3Bytes(NullVtableResultGuardBytes.Length), NullVtableResultGuardBytes));
+            operations.Add(new PatchOperation(NullVtableResultCallSiteVa, "null vtable call site",
+                NullVtableResultOriginalBytes, nullVtableCallPatch));
 
-            ApplyPatch(hProc, npcGuardVa, NpcInfoNullGuardBytes);
-            for (int i = 0; i < npcCallSiteVas.Length; i++)
-                ApplyPatch(hProc, npcCallSiteVas[i], npcCallSitePatches[i]);
-            ApplyPatch(hProc, ZoneTextGetterHelperVa, ZoneTextGetterHelperBytes);
-            ApplyPatch(hProc, ZoneTextCStringHelperVa, ZoneTextCStringHelperBytes);
-            for (int i = 0; i < ZoneTextPattern12CallSites.Length; i++)
+            return operations.ToArray();
+        }
+
+        private static void ApplyPatchBatch(IntPtr hProc, PatchOperation[] operations)
+        {
+            ApplyPatchBatch(hProc, operations, VerifyPatchBytes, ApplyPatch);
+        }
+
+        private static void ApplyPatchBatch(IntPtr hProc, PatchOperation[] operations,
+            Action<IntPtr, long, byte[], string> verifyPatch,
+            Action<IntPtr, long, byte[]> applyPatch)
+        {
+            for (int i = 0; i < operations.Length; i++)
             {
-                long siteVa = ZoneTextPattern12CallSites[i];
-                ApplyPatch(hProc, siteVa, BuildZoneTextPattern12Patch(siteVa));
+                PatchOperation operation = operations[i];
+                verifyPatch(hProc, operation.Address, operation.ExpectedBytes, operation.Description);
             }
-            for (int i = 0; i < ZoneTextGetterOnlyCallSites.Length; i++)
+
+            int lastAttempted = -1;
+            try
             {
-                long siteVa = ZoneTextGetterOnlyCallSites[i];
-                ApplyPatch(hProc, siteVa, BuildRelativeCallPatch(siteVa, ZoneTextGetterHelperVa, 5));
+                for (int i = 0; i < operations.Length; i++)
+                {
+                    PatchOperation operation = operations[i];
+                    lastAttempted = i;
+                    applyPatch(hProc, operation.Address, operation.PatchBytes);
+                }
             }
-            ApplyPatch(hProc, NullVtableResultHelperVa, NullVtableResultGuardBytes);
-            ApplyPatch(hProc, NullVtableResultCallSiteVa, nullVtableCallPatch);
+            catch (Exception applyError)
+            {
+                var rollbackErrors = new List<Exception>();
+                for (int i = lastAttempted; i >= 0; i--)
+                {
+                    PatchOperation operation = operations[i];
+                    try
+                    {
+                        applyPatch(hProc, operation.Address, operation.ExpectedBytes);
+                    }
+                    catch (Exception rollbackError)
+                    {
+                        rollbackErrors.Add(new InvalidOperationException(
+                            operation.Description + " rollback failed: " + rollbackError.Message, rollbackError));
+                    }
+                }
+
+                if (rollbackErrors.Count != 0)
+                {
+                    var errors = new List<Exception>();
+                    errors.Add(applyError);
+                    errors.AddRange(rollbackErrors);
+                    throw new InvalidOperationException("客戶端補丁失敗，且原始 bytes 未能完整回復：" + rollbackErrors[0].Message,
+                        new AggregateException(errors));
+                }
+
+                throw new InvalidOperationException("客戶端補丁失敗，所有已嘗試位置均已回復原始 bytes：" + applyError.Message,
+                    applyError);
+            }
         }
 
         private static byte[] BuildZoneTextPattern12Original(long siteVa)
@@ -540,38 +613,45 @@ namespace EveLauncher
 
         private static void ApplyPatch(IntPtr hProc, long patchVa, byte[] patchBytes)
         {
+            IntPtr address = new IntPtr(patchVa);
+            UIntPtr size = new UIntPtr((uint)patchBytes.Length);
             uint oldProtect;
-            if (!VirtualProtectEx(hProc, new IntPtr(patchVa), new UIntPtr((uint)patchBytes.Length),
+            if (!VirtualProtectEx(hProc, address, size,
                                   0x40 /* PAGE_EXECUTE_READWRITE */, out oldProtect))
                 throw new InvalidOperationException("VirtualProtectEx 失败（err=" + Marshal.GetLastWin32Error() + "）");
 
-            bool ok = WriteProcessMemory(hProc, new IntPtr(patchVa), patchBytes,
-                                         (uint)patchBytes.Length, IntPtr.Zero);
+            Exception patchError = null;
+            try
+            {
+                IntPtr bytesWritten;
+                if (!WriteProcessMemoryWithCount(hProc, address, patchBytes, (uint)patchBytes.Length, out bytesWritten))
+                    throw new InvalidOperationException("补丁写入失败（err=" + Marshal.GetLastWin32Error() + "）");
+                if (bytesWritten.ToInt64() != patchBytes.Length)
+                    throw new InvalidOperationException("补丁写入长度不符（written=" + bytesWritten.ToInt64() +
+                        ", expected=" + patchBytes.Length + "）");
+                if (!FlushInstructionCache(hProc, address, size))
+                    throw new InvalidOperationException("FlushInstructionCache 失败（err=" + Marshal.GetLastWin32Error() + "）");
+
+                VerifyPatchBytes(hProc, patchVa, patchBytes, "patch readback");
+            }
+            catch (Exception ex)
+            {
+                patchError = ex;
+            }
 
             uint restore;
-            VirtualProtectEx(hProc, new IntPtr(patchVa), new UIntPtr((uint)patchBytes.Length),
-                             oldProtect, out restore);
-            FlushInstructionCache(hProc, new IntPtr(patchVa), new UIntPtr((uint)patchBytes.Length));
-
-            if (!ok)
-                throw new InvalidOperationException("补丁写入失败（err=" + Marshal.GetLastWin32Error() + "）");
-
-            // 回读校验
-            var check = new byte[patchBytes.Length];
-            IntPtr got;
-            if (ReadProcessMemory(hProc, new IntPtr(patchVa), check, check.Length, out got))
+            if (!VirtualProtectEx(hProc, address, size, oldProtect, out restore))
             {
-                bool same = true;
-                for (int i = 0; i < check.Length; i++)
-                    if (check[i] != patchBytes[i]) { same = false; break; }
-                Logger.Info(string.Format("补丁 0x{0:X} 已写入，回读校验：{1}", patchVa, same ? "一致" : "不一致！"));
-                if (!same)
-                    Logger.Warn("补丁回读不一致，首字节 0x" + check[0].ToString("x2"));
+                var restoreError = new InvalidOperationException(
+                    "VirtualProtectEx 還原保護失敗（err=" + Marshal.GetLastWin32Error() + "）");
+                patchError = patchError == null ? (Exception)restoreError : new AggregateException(patchError, restoreError);
             }
-            else
-            {
-                Logger.Info(string.Format("补丁 0x{0:X} 已写入（回读失败，跳过校验）", patchVa));
-            }
+
+            if (patchError != null)
+                throw new InvalidOperationException("補丁寫入／讀回／保護還原失敗（VA=0x" + patchVa.ToString("X") + "）",
+                    patchError);
+
+            Logger.Info(string.Format("补丁 0x{0:X} 已写入，回读校验一致", patchVa));
         }
 
         // ---- 共享内存构造（严格对应 FUN_004b5a90） ----

@@ -44,9 +44,24 @@ namespace EveLauncher
 
         public static void Ensure(Config cfg)
         {
-            foreach (var f in Chain) EnsureOne(cfg, f);
-            if (cfg.DeployPak) EnsureOne(cfg, "change.pak");
-            else Logger.Info("deploy_pak=0，跳过 change.pak（吃档文件由客户端自带）");
+            string clientFull = Path.GetFullPath(cfg.ClientDir).TrimEnd('\\');
+            string masterFull = Path.GetFullPath(cfg.MasterDir).TrimEnd('\\');
+            bool sameDir = string.Equals(clientFull, masterFull, StringComparison.OrdinalIgnoreCase);
+
+            if (sameDir)
+            {
+                Logger.Info("master_dir 與 client_dir 相同，跳過主檔覆蓋");
+            }
+            else if (!Directory.Exists(cfg.MasterDir))
+            {
+                Logger.Warn("master_dir 不存在，跳過本地主檔同步，沿用 client_dir 現有檔案");
+            }
+            else
+            {
+                foreach (var f in Chain) EnsureOne(cfg, f);
+                if (cfg.DeployPak) EnsureOne(cfg, "change.pak");
+                else Logger.Info("deploy_pak=0，跳过 change.pak（吃档文件由客户端自带）");
+            }
 
             VerifyKnownGood(cfg);
         }

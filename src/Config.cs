@@ -33,12 +33,16 @@ namespace EveLauncher
         public string FtpHost = "";
         public int FtpPort = 21;
         public string FtpUser = "";
+        public string FtpPass = "";
         public string FtpPassDpapi = "";
+        public bool FtpSsl;
         public string RemoteDir = "/";
         public string Manifest = "update.txt";
         public int Timeout = 15;
         public int Retry = 3;
         public bool SelfUpdate = true;
+        public bool AutoCheck = true;
+        public bool AutoApply = true;
 
         // [ui]
         public string LogFile = "EveLauncher.log";
@@ -113,15 +117,19 @@ namespace EveLauncher
             cfg.Global2 = ini.GetUInt("record", "global2", cfg.Global2);
 
             cfg.UpdateEnable = ini.GetBool("update", "enable", false);
-            cfg.FtpHost = ini.Get("update", "ftp_host", "");
+            cfg.FtpHost = ini.Get("update", "ftp_host", "").Trim();
             cfg.FtpPort = ini.GetInt("update", "ftp_port", 21);
-            cfg.FtpUser = ini.Get("update", "ftp_user", "");
-            cfg.FtpPassDpapi = ini.Get("update", "ftp_pass_dpapi", "");
-            cfg.RemoteDir = ini.Get("update", "remote_dir", "/");
-            cfg.Manifest = ini.Get("update", "manifest", "update.txt");
+            cfg.FtpUser = ini.Get("update", "ftp_user", "").Trim();
+            cfg.FtpPass = ini.Get("update", "ftp_pass", "");
+            cfg.FtpPassDpapi = ini.Get("update", "ftp_pass_dpapi", "").Trim();
+            cfg.FtpSsl = ini.GetBool("update", "ftp_ssl", false);
+            cfg.RemoteDir = ini.Get("update", "remote_dir", "/").Trim();
+            cfg.Manifest = ini.Get("update", "manifest", "update.txt").Trim();
             cfg.Timeout = ini.GetInt("update", "timeout", 15);
             cfg.Retry = ini.GetInt("update", "retry", 3);
             cfg.SelfUpdate = ini.GetBool("update", "self_update", true);
+            cfg.AutoCheck = ini.GetBool("update", "auto_check", true);
+            cfg.AutoApply = ini.GetBool("update", "auto_apply", true);
 
             cfg.LogFile = ini.Get("ui", "log", cfg.LogFile);
             cfg.SelectMode = ini.Get("ui", "select", cfg.SelectMode).Trim().ToLowerInvariant();
@@ -181,9 +189,20 @@ namespace EveLauncher
             if (!Directory.Exists(ClientDir))
                 throw new DirectoryNotFoundException("client_dir 不存在：" + ClientDir);
             if (!Directory.Exists(MasterDir))
-                throw new DirectoryNotFoundException("master_dir 不存在：" + MasterDir);
+                Logger.Warn("master_dir 不存在：" + MasterDir + "（將僅使用 client_dir 現有檔案）");
             if (!File.Exists(EncoderIni))
-                throw new FileNotFoundException("encoder_ini 不存在：" + EncoderIni);
+            {
+                string fallback = Path.Combine(ClientDir, "Encoder.ini");
+                if (File.Exists(fallback))
+                {
+                    Logger.Warn("找不到 " + EncoderIni + "，改用客戶端目錄：" + fallback);
+                    EncoderIni = fallback;
+                }
+                else
+                {
+                    throw new FileNotFoundException("encoder_ini 不存在：" + EncoderIni);
+                }
+            }
         }
 
         internal static string GetArg(string[] args, string name)

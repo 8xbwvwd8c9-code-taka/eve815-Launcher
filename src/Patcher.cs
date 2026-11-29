@@ -26,8 +26,9 @@ namespace EveLauncher
             string[] lines = File.ReadAllLines(pathsFile, new UTF8Encoding(false));
             bool selfUpdated = false;
             string tmpDir = Path.GetDirectoryName(pathsFile);
+            string clientRoot = Path.GetFullPath(cfg.ClientDir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
 
-            var applied = new List<string[]>();   // [target, bak]
+            var applied = new List<string[]>();   // [target, bakOrNull]
             try
             {
                 Logger.Info("吞檔器：開始套用 " + lines.Length + " 個更新檔");
@@ -40,39 +41,48 @@ namespace EveLauncher
                     if (sep < 0) continue;
 
                     string part = line.Substring(0, sep);
-                    string destName = line.Substring(sep + 1);
+                    string destName = FtpUpdater.NormalizeRelativePath(line.Substring(sep + 1));
                     if (!File.Exists(part))
                     {
                         Logger.Warn("吞檔器：暫存档缺失，跳過 " + destName);
                         continue;
                     }
 
-                    string target = Path.Combine(cfg.ClientDir, destName);
                     bool isSelf = string.Equals(destName, FtpUpdater.SelfExeName, StringComparison.OrdinalIgnoreCase);
-
                     if (isSelf)
                     {
                         // 執行檔正在運行無法直接替換：先存成 .new，下次啟動套用
-                        string newPath = Path.Combine(cfg.ClientDir, FtpUpdater.SelfExeName + ".new");
+                        string selfDir = Path.GetDirectoryName(FtpUpdater.SelfExePath);
+                        if (string.IsNullOrEmpty(selfDir) || !Directory.Exists(selfDir))
+                            selfDir = cfg.ClientDir;
+                        string newPath = Path.Combine(selfDir, FtpUpdater.SelfExeName + ".new");
                         TryDelete(newPath);
                         File.Move(part, newPath);
                         selfUpdated = true;
-                        Logger.Info("吞檔器：啟動器更新已存為 " + FtpUpdater.SelfExeName + ".new（下次啟動套用）");
-                        TryDelete(part);
+                        Logger.Info("吞檔器：啟動器更新已存為 " + newPath + "（下次啟動套用）");
                         continue;
                     }
+
+                    string target = Path.GetFullPath(Path.Combine(cfg.ClientDir, destName));
+                    if (!target.StartsWith(clientRoot, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException("拒絕寫出 client_dir 之外的路徑：" + destName);
+
+                    string parentDir = Path.GetDirectoryName(target);
+                    if (!string.IsNullOrEmpty(parentDir) && !Directory.Exists(parentDir))
+                        Directory.CreateDirectory(parentDir);
 
                     string bak = target + ".evelauncher.bak";
                     if (File.Exists(target))
                     {
                         TryDelete(bak);
                         File.Replace(part, target, bak);
+                        applied.Add(new[] { target, bak });
                     }
                     else
                     {
                         File.Move(part, target);
+                        applied.Add(new[] { target, null });
                     }
-                    applied.Add(new[] { target, bak });
                     Logger.Info("吞檔器：已套用 " + destName);
                 }
             }
@@ -83,8 +93,12 @@ namespace EveLauncher
                 {
                     try
                     {
-                        if (File.Exists(applied[i][1]))
-                            File.Replace(applied[i][1], applied[i][0], null);
+                        string target = applied[i][0];
+                        string bak = applied[i][1];
+                        if (!string.IsNullOrEmpty(bak) && File.Exists(bak))
+                            File.Replace(bak, target, null);
+                        else if (bak == null && File.Exists(target))
+                            File.Delete(target);
                     }
                     catch (Exception rex)
                     {
@@ -94,7 +108,8 @@ namespace EveLauncher
                 throw;
             }
 
-            foreach (var a in applied) TryDelete(a[1]);
+            foreach (var a in applied)
+                if (!string.IsNullOrEmpty(a[1])) TryDelete(a[1]);
             TryDeleteDir(tmpDir);
             return selfUpdated;
         }

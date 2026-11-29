@@ -70,10 +70,14 @@ namespace EveLauncher
 
         private enum Btn { CheckUpdate, Checking, Ready, Downloading, ReadyToApply, Applying }
         private Btn _btn = Btn.CheckUpdate;
+        private string _btnProgressText;
         private string _lastPathsFile;
 
         private readonly List<string> _status = new List<string>();
         private bool _running;
+
+        /// <summary>下載並暫存了啟動器自更新（.new），關閉表單後由 Program 立即重啟套用。</summary>
+        public bool RestartRequested { get; private set; }
 
         /// <summary>仅供 --launcher-shot 渲染日志使用：当前清单伺服器数量。</summary>
         public int ServerCountForShot { get { return _servers.Count; } }
@@ -81,6 +85,8 @@ namespace EveLauncher
         public LauncherForm(Config cfg)
         {
             _cfg = cfg;
+            if (!cfg.UpdateEnable || string.IsNullOrEmpty(cfg.FtpHost))
+                _btn = Btn.Ready;
 
             // 伺服器清單：只取 Encoder.ini 的啟用伺服器（由清單維護，非使用者新增）
             var list = new List<ServerEntry>();
@@ -369,11 +375,11 @@ namespace EveLauncher
             switch (_btn)
             {
                 case Btn.CheckUpdate: return "檢查更新檔";
-                case Btn.Checking: return "檢查中…";
+                case Btn.Checking: return "檢查更新中…";
                 case Btn.Ready: return "開始遊戲";
-                case Btn.Downloading: return "下載更新中";
+                case Btn.Downloading: return !string.IsNullOrEmpty(_btnProgressText) ? _btnProgressText : "下載更新中";
                 case Btn.ReadyToApply: return "下載完畢開始更新";
-                case Btn.Applying: return "啟動吞檔器…";
+                case Btn.Applying: return "套用更新中…";
                 default: return "開始遊戲";
             }
         }
@@ -417,13 +423,13 @@ namespace EveLauncher
             if (_running) return;
             switch (_btn)
             {
-                case Btn.CheckUpdate: DoCheckUpdate(); break;
+                case Btn.CheckUpdate: DoCheckUpdate(true); break;
                 case Btn.ReadyToApply: DoApply(); break;
                 case Btn.Ready: DoStartGame(); break;
             }
         }
 
-        private void DoCheckUpdate()
+        private void DoCheckUpdate(bool manual)
         {
             SetButton(Btn.Checking);
             SetStatus("正在檢查更新檔…");
@@ -432,27 +438,45 @@ namespace EveLauncher
                 try
                 {
                     List<FtpUpdater.Entry> pending = FtpUpdater.CheckForUpdates(_cfg);
+                    string stagedNew = Path.Combine(
+                        Path.GetDirectoryName(FtpUpdater.SelfExePath) ?? _cfg.ClientDir,
+                        FtpUpdater.SelfExeName + ".new");
+                    bool hasStagedSelf = File.Exists(stagedNew);
+
                     Marshal(() =>
                     {
-                        if (pending == null || pending.Count == 0)
+                        if (pending != null && pending.Count > 0)
                         {
-                            SetStatus("已是最新版本，無更新檔。");
-                            SetButton(Btn.Ready);
+                            SetStatus("發現 " + pending.Count + " 個更新檔，開始下載…");
+                            _btnProgressText = "下載更新中";
+                            SetButton(Btn.Downloading);
+                            DoDownload(pending);
+                        }
+                        else if (hasStagedSelf && _cfg.SelfUpdate)
+                        {
+                            Logger.Info("偵測到待套用的啟動器自更新檔，準備重啟套用：" + stagedNew);
+                            RestartRequested = true;
+                            Close();
                         }
                         else
                         {
-                            SetStatus("發現 " + pending.Count + " 個更新檔，開始下載…");
-                            SetButton(Btn.Downloading);
-                            DoDownload(pending);
+                            SetStatus("已是最新版本，無更新檔。");
+                            SetButton(Btn.Ready);
                         }
                     });
                 }
                 catch (Exception ex)
                 {
+                    Logger.Warn("檢查更新失敗：" + ex.Message);
                     Marshal(() =>
                     {
                         SetStatus("檢查更新失敗：" + ex.Message + "（仍可開始遊戲）");
                         SetButton(Btn.Ready);
+                        if (manual)
+                        {
+                            MessageBox.Show("檢查更新失敗：" + ex.Message + "\n\n仍可點擊「開始遊戲」，或稍後再試。",
+                                            "更新檢查失敗", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        }
                     });
                 }
             });
@@ -465,20 +489,37 @@ namespace EveLauncher
                 try
                 {
                     string pathFile = FtpUpdater.DownloadUpdates(_cfg, pending,
-                        (msg, pct) => Marshal(() => SetStatus(msg)));
+                        (msg, pct) => Marshal(() =>
+                        {
+                            SetStatus(msg);
+                            _btnProgressText = string.Format("下載更新 {0}%", Math.Max(0, Math.Min(100, pct)));
+                            Invalidate();
+                        }));
                     _lastPathsFile = pathFile;
                     Marshal(() =>
                     {
-                        SetStatus("更新檔下載完成，請點擊「下載完畢開始更新」套用。");
-                        SetButton(Btn.ReadyToApply);
+                        _btnProgressText = null;
+                        if (_cfg.AutoApply)
+                        {
+                            DoApply();
+                        }
+                        else
+                        {
+                            SetStatus("更新檔下載完成，請點擊「下載完畢開始更新」套用。");
+                            SetButton(Btn.ReadyToApply);
+                        }
                     });
                 }
                 catch (Exception ex)
                 {
+                    Logger.Error("下載更新失敗：" + ex);
                     Marshal(() =>
                     {
+                        _btnProgressText = null;
                         SetStatus("下載失敗：" + ex.Message + "（仍可開始遊戲）");
                         SetButton(Btn.Ready);
+                        MessageBox.Show("下載更新失敗：" + ex.Message + "\n\n詳細資訊請見記錄檔，可先點擊「開始遊戲」或稍後重試。",
+                                        "下載失敗", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     });
                 }
             });
@@ -502,18 +543,27 @@ namespace EveLauncher
                     Marshal(() =>
                     {
                         if (self)
-                            SetStatus("啟動器已下載更新（" + FtpUpdater.SelfExeName + ".new），請重新啟動啟動器以套用。");
+                        {
+                            SetStatus("啟動器已下載更新，正在重新啟動以套用新版…");
+                            RestartRequested = true;
+                            Close();
+                        }
                         else
+                        {
                             SetStatus("吞檔器套用完成，遊戲已更新到最新版本。");
-                        SetButton(Btn.Ready);
+                            SetButton(Btn.Ready);
+                        }
                     });
                 }
                 catch (Exception ex)
                 {
+                    Logger.Error("套用更新失敗：" + ex);
                     Marshal(() =>
                     {
                         SetStatus("套用更新失敗：" + ex.Message);
                         SetButton(Btn.Ready);
+                        MessageBox.Show("套用更新失敗：" + ex.Message + "\n\n已自動回滾，詳細資訊請見記錄檔。",
+                                        "套用更新失敗", MessageBoxButtons.OK, MessageBoxIcon.Error);
                     });
                 }
             });
@@ -673,6 +723,9 @@ namespace EveLauncher
             _probeTimer.Interval = 5000;
             _probeTimer.Tick += (s, a) => StartProbe();
             _probeTimer.Start();
+
+            if (_cfg.UpdateEnable && _cfg.AutoCheck && !string.IsNullOrEmpty(_cfg.FtpHost) && _btn == Btn.CheckUpdate)
+                DoCheckUpdate(false);
         }
 
         protected override void OnFormClosed(FormClosedEventArgs e)
