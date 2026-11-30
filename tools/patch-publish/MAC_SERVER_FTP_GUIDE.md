@@ -100,9 +100,9 @@ docker run -d --name eve815-ftp \
 
 ```powershell
 # 試跑
-.\Publish-Ftp.ps1 -SourceDir I:\815\patch_src -HostName patch.example.com -User uploader -DryRun
+.\Publish-Ftp.ps1 -SourceDir .\patch_src -HostName patch.example.com -User uploader -DryRun
 
 # 正式上傳（先設密碼於環境變數避免留在歷史記錄）
 $env:EVE_FTP_PASS = '你的上傳密碼'
-.\Publish-Ftp.ps1 -SourceDir I:\815\patch_src -HostName patch.example.com -User uploader -RemoteDir / -CheckEncoding
+.\Publish-Ftp.ps1 -SourceDir .\patch_src -HostName patch.example.com -User uploader -RemoteDir / -CheckEncoding
 ```

@@ -3,8 +3,7 @@ using System;
 namespace EveLauncher
 {
     /// <summary>
-    /// 815 公版 list.txt 的 256 字节固定表（FIXED）。
-    /// 来源：I://815//build//fixed_table_815gong.json，已由 T1 逐字节验证。
+    /// 815 公版 list.txt 的 256 字节固定表（FIXED），已由 T1 逐字节验证。
     /// 金流：ks[i] = FIXED[i] ^ KEY[i % 16]
     /// </summary>
     internal static class FixedTable

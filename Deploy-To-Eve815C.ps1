@@ -1,17 +1,18 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
-  Build EveLauncher (LinLauncher.exe) and deploy to eve815C with backup + SHA256 check.
+  Build EveLauncher (LinLauncher.exe) and deploy to target client directory with backup + SHA256 check.
 
 .EXAMPLE
-  .\Deploy-To-Eve815C.ps1
-  .\Deploy-To-Eve815C.ps1 -SkipBuild
-  .\Deploy-To-Eve815C.ps1 -SourceExe '.\bin\login-nullfix-20261105\LinLauncher.exe' -SkipBuild
-  .\Deploy-To-Eve815C.ps1 -DryRun -SkipBuild -SourceExe '.\bin\Release\net48\LinLauncher.exe'
+  .\Deploy-To-Eve815C.ps1 -ClientDir .\client
+  .\Deploy-To-Eve815C.ps1 -ClientDir .\client -SkipBuild
+  .\Deploy-To-Eve815C.ps1 -ClientDir .\client -SourceExe '.\bin\Release\net48\LinLauncher.exe' -SkipBuild
+  .\Deploy-To-Eve815C.ps1 -ClientDir .\client -DryRun -SkipBuild -SourceExe '.\bin\Release\net48\LinLauncher.exe'
 #>
 [CmdletBinding()]
 param(
-    [string]$ClientDir = 'I:\815\eve815C',
+    [Parameter(Mandatory = $true)]
+    [string]$ClientDir,
     [string]$ProjectDir,
     [string]$SourceExe,
     [switch]$SkipBuild,

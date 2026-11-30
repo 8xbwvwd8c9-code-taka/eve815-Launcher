@@ -43,7 +43,7 @@ usage() {
   -h, --help                  顯示說明
 
 範例 (Mac 開服器本機 FTP 目錄直寫):
-  ./publish-ftp.sh -s ./patch_files -l /srv/eve815-ftp --check-encoding
+  ./publish-ftp.sh -s ./patch_files -l ./ftp_root --check-encoding
 
 範例 (從 Mac 上傳至遠端 FTP):
   EVE_FTP_PASS='secret' ./publish-ftp.sh -s ./patch_files -H ftp.example.com -u uploader -r /patch

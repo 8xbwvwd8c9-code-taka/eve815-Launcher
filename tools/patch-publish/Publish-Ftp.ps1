@@ -7,7 +7,7 @@
     先傳所有異動實體檔，最後才發布 update.txt（支援本機 FTP 目錄直寫或遠端 FTP 上傳）。
 .EXAMPLE
     .\Publish-Ftp.ps1 -SourceDir .\patch_files -HostName 127.0.0.1 -User uploader -Password secret
-    .\Publish-Ftp.ps1 -SourceDir .\patch_files -LocalFtpRoot D:\ftp_root -DryRun
+    .\Publish-Ftp.ps1 -SourceDir .\patch_files -LocalFtpRoot .\ftp_root -DryRun
 #>
 [CmdletBinding()]
 param(

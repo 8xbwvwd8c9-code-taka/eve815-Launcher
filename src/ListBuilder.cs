@@ -8,7 +8,7 @@ namespace EveLauncher
 {
     /// <summary>
     /// list.txt 的 213 字节记录构造 + 加密 + 文件拼装。
-    /// 全部规则来自 T1 逐字节验证（见 I:\815\build\list_codec.py），改动前务必重跑 --selftest。
+    /// 全部规则来自 T1 逐字节验证，改动前务必重跑 --selftest。
     /// </summary>
     internal static class ListBuilder
     {

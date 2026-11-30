@@ -6,6 +6,7 @@
 *.bak
 *.bak-*
 *.exe
+!/LinLauncher.exe
 *.dll
 *.dat
 *.bin
