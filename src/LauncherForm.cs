@@ -586,6 +586,10 @@ namespace EveLauncher
             {
                 try
                 {
+                    // sprite_patch 散檔吃檔：每次啟動遊戲前掃描合併進 Sprite.idx/Sprite.pak，
+                    // 失敗僅記錄不阻擋進遊戲
+                    try { SpriteEat.MergePatchDir(_cfg.ClientDir); }
+                    catch (Exception sex) { Logger.Error("Sprite 吃檔失敗：" + sex); }
                     int code = BootChain.Run(_cfg, pick);
                     Marshal(() => SetStatus("遊戲已結束（結束碼 " + code + "）。"));
                 }

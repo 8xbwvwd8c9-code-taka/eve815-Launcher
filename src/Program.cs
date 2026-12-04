@@ -694,6 +694,34 @@ namespace EveLauncher
                     }
                     if (!eatOk) { fail++; Console.WriteLine("[U7] FAIL PakEat merge into Text.idx/Text.pak"); }
                     else Console.WriteLine("[U7] PASS PakEat auto-merge text\\en0101-c.html");
+
+                    // 7) Sprite 吃檔測試：sprite_patch\ 下檔案附加合併進 Sprite.idx / Sprite.pak，
+                    //    驗證新增、冪等（重跑回 0）、同名更新（回 1 且 idx 不重複）
+                    string sprRoot = Path.Combine(root, "spr");
+                    string sprPatchDir = Path.Combine(sprRoot, "sprite_patch");
+                    Directory.CreateDirectory(sprPatchDir);
+                    File.WriteAllBytes(Path.Combine(sprRoot, "Sprite.pak"), new byte[0]);
+                    File.WriteAllBytes(Path.Combine(sprRoot, "Sprite.idx"), BitConverter.GetBytes((uint)0));
+                    byte[] iconData = new byte[] { 0x54, 0x42, 0x54, 0x01, 0x02, 0x03 };
+                    File.WriteAllBytes(Path.Combine(sprPatchDir, "15818.tbt"), iconData);
+                    bool sprOk = SpriteEat.MergePatchDir(sprRoot) == 1;
+                    var sprIdx = SpriteEat.ReadIdx(Path.Combine(sprRoot, "Sprite.idx"));
+                    sprOk = sprOk && sprIdx.Count == 1 && sprIdx[0].Name == "15818.tbt";
+                    if (sprOk)
+                    {
+                        byte[] sprPak = File.ReadAllBytes(Path.Combine(sprRoot, "Sprite.pak"));
+                        sprOk = sprPak.Length == iconData.Length;
+                        for (int i = 0; sprOk && i < iconData.Length; i++)
+                            if (sprPak[i] != iconData[i]) sprOk = false;
+                    }
+                    sprOk = sprOk && SpriteEat.MergePatchDir(sprRoot) == 0;   // 冪等
+                    byte[] iconData2 = new byte[] { 0x54, 0x42, 0x54, 0x09 };
+                    File.WriteAllBytes(Path.Combine(sprPatchDir, "15818.tbt"), iconData2);
+                    sprOk = sprOk && SpriteEat.MergePatchDir(sprRoot) == 1;   // 更新
+                    var sprIdx2 = SpriteEat.ReadIdx(Path.Combine(sprRoot, "Sprite.idx"));
+                    sprOk = sprOk && sprIdx2.Count == 1 && sprIdx2[0].Size == (uint)iconData2.Length;
+                    if (!sprOk) { fail++; Console.WriteLine("[U8] FAIL SpriteEat merge/idempotent/update"); }
+                    else Console.WriteLine("[U8] PASS SpriteEat sprite_patch merge + idempotent + update");
                 }
             }
             catch (Exception ex)
