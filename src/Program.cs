@@ -656,6 +656,44 @@ namespace EveLauncher
                     bool rolledBack = caughtLockError && File.ReadAllText(fA) == "ORIGINAL_A" && File.ReadAllText(fB) == "ORIGINAL_B";
                     if (!rolledBack) { fail++; Console.WriteLine("[U6] FAIL rollback did not restore a.dat/b.dat"); }
                     else Console.WriteLine("[U6] PASS Patcher atomic rollback");
+
+                    // 6) 自動吃檔測試：驗證 text\en0101-c.html 套用後會自動寫入 Text.idx / Text.pak
+                    string eatRoot = Path.Combine(root, "eat");
+                    Directory.CreateDirectory(eatRoot);
+                    string origName = "aaa-j.html";
+                    byte[] origPlain = Encoding.ASCII.GetBytes("ORIG_HTML_BODY");
+                    byte[] origEnc = PakEat.L1DesTransform(origPlain, false);
+                    File.WriteAllBytes(Path.Combine(eatRoot, "Text.pak"), origEnc);
+                    byte[] origRec = new byte[28];
+                    Buffer.BlockCopy(BitConverter.GetBytes((uint)0), 0, origRec, 0, 4);
+                    Buffer.BlockCopy(Encoding.ASCII.GetBytes(origName), 0, origRec, 4, origName.Length);
+                    Buffer.BlockCopy(BitConverter.GetBytes((uint)origEnc.Length), 0, origRec, 24, 4);
+                    byte[] origIdxEnc = PakEat.L1DesTransform(origRec, false);
+                    using (var efs = new FileStream(Path.Combine(eatRoot, "Text.idx"), FileMode.Create, FileAccess.Write))
+                    {
+                        efs.Write(BitConverter.GetBytes((uint)1), 0, 4);
+                        efs.Write(origIdxEnc, 0, origIdxEnc.Length);
+                    }
+                    string eatTmp = Path.Combine(eatRoot, ".update");
+                    Directory.CreateDirectory(eatTmp);
+                    byte[] newHtml = Encoding.UTF8.GetBytes("<body>ROBA_TEST</body>");
+                    string htmlPart = Path.Combine(eatTmp, "0_en0101-c.html.part");
+                    File.WriteAllBytes(htmlPart, newHtml);
+                    string eatPaths = Path.Combine(eatTmp, "update.paths");
+                    File.WriteAllText(eatPaths, htmlPart + "|text\\en0101-c.html\n", new UTF8Encoding(false));
+                    Patcher.ApplyStagedUpdates(new Config { ClientDir = eatRoot }, eatPaths);
+                    var eatIdx = PakEat.ReadIdx(Path.Combine(eatRoot, "Text.idx"));
+                    bool eatOk = eatIdx.Count == 2 && eatIdx[1].Name == "en0101-c.html";
+                    if (eatOk)
+                    {
+                        byte[] pakAll = File.ReadAllBytes(Path.Combine(eatRoot, "Text.pak"));
+                        byte[] slice = new byte[eatIdx[1].Size];
+                        Buffer.BlockCopy(pakAll, (int)eatIdx[1].Offset, slice, 0, slice.Length);
+                        byte[] decHtml = PakEat.L1DesTransform(slice, true);
+                        eatOk = Encoding.UTF8.GetString(decHtml) == "<body>ROBA_TEST</body>";
+                    }
+                    if (!eatOk) { fail++; Console.WriteLine("[U7] FAIL PakEat merge into Text.idx/Text.pak"); }
+                    else Console.WriteLine("[U7] PASS PakEat auto-merge text\\en0101-c.html");
                 }
             }
             catch (Exception ex)

@@ -29,6 +29,7 @@ namespace EveLauncher
             string clientRoot = Path.GetFullPath(cfg.ClientDir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
 
             var applied = new List<string[]>();   // [target, bakOrNull]
+            var appliedRelPaths = new List<string>();
             try
             {
                 Logger.Info("吞檔器：開始套用 " + lines.Length + " 個更新檔");
@@ -83,8 +84,10 @@ namespace EveLauncher
                         File.Move(part, target);
                         applied.Add(new[] { target, null });
                     }
+                    appliedRelPaths.Add(destName);
                     Logger.Info("吞檔器：已套用 " + destName);
                 }
+                PakEat.MergeTextFiles(cfg.ClientDir, appliedRelPaths);
             }
             catch (Exception ex)
             {
