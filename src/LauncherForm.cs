@@ -72,6 +72,8 @@ namespace EveLauncher
         private Btn _btn = Btn.CheckUpdate;
         private string _btnProgressText;
         private string _lastPathsFile;
+        private System.Windows.Forms.Timer _animTimer;
+        private int _animStep;
 
         private readonly List<string> _status = new List<string>();
         private bool _running;
@@ -372,14 +374,15 @@ namespace EveLauncher
 
         private string ButtonText()
         {
+            string dots = new string('.', (_animStep % 3) + 1);
             switch (_btn)
             {
                 case Btn.CheckUpdate: return "檢查更新檔";
-                case Btn.Checking: return "檢查更新中…";
+                case Btn.Checking: return "檢查更新中" + dots;
                 case Btn.Ready: return "開始遊戲";
-                case Btn.Downloading: return !string.IsNullOrEmpty(_btnProgressText) ? _btnProgressText : "下載更新中";
+                case Btn.Downloading: return (!string.IsNullOrEmpty(_btnProgressText) ? _btnProgressText : "下載更新中") + dots;
                 case Btn.ReadyToApply: return "下載完畢開始更新";
-                case Btn.Applying: return "套用更新中…";
+                case Btn.Applying: return (!string.IsNullOrEmpty(_btnProgressText) ? _btnProgressText : "更新吃檔中") + dots;
                 default: return "開始遊戲";
             }
         }
@@ -415,6 +418,20 @@ namespace EveLauncher
         private void SetButton(Btn b)
         {
             _btn = b;
+            bool busy = (b == Btn.Checking || b == Btn.Downloading || b == Btn.Applying);
+            if (busy)
+            {
+                if (_animTimer == null)
+                {
+                    _animTimer = new System.Windows.Forms.Timer { Interval = 400 };
+                    _animTimer.Tick += (s, e) => { _animStep = (_animStep + 1) % 3; Invalidate(); };
+                }
+                if (!_animTimer.Enabled) _animTimer.Start();
+            }
+            else if (_animTimer != null && _animTimer.Enabled)
+            {
+                _animTimer.Stop();
+            }
             Invalidate();
         }
 
@@ -492,22 +509,14 @@ namespace EveLauncher
                         (msg, pct) => Marshal(() =>
                         {
                             SetStatus(msg);
-                            _btnProgressText = string.Format("下載更新 {0}%", Math.Max(0, Math.Min(100, pct)));
+                            _btnProgressText = string.Format("下載中 {0}%", Math.Max(0, Math.Min(100, pct)));
                             Invalidate();
                         }));
                     _lastPathsFile = pathFile;
                     Marshal(() =>
                     {
-                        _btnProgressText = null;
-                        if (_cfg.AutoApply)
-                        {
-                            DoApply();
-                        }
-                        else
-                        {
-                            SetStatus("更新檔下載完成，請點擊「下載完畢開始更新」套用。");
-                            SetButton(Btn.ReadyToApply);
-                        }
+                        _btnProgressText = "更新吃檔中";
+                        DoApply();
                     });
                 }
                 catch (Exception ex)
@@ -533,8 +542,9 @@ namespace EveLauncher
                 SetButton(Btn.Ready);
                 return;
             }
+            _btnProgressText = "更新吃檔中";
             SetButton(Btn.Applying);
-            SetStatus("啟動吞檔器，套用更新中…");
+            SetStatus("啟動吞檔器，更新吃檔中…");
             ThreadPool.QueueUserWorkItem(delegate
             {
                 try
@@ -550,6 +560,7 @@ namespace EveLauncher
                         }
                         else
                         {
+                            _btnProgressText = null;
                             SetStatus("吞檔器套用完成，遊戲已更新到最新版本。");
                             SetButton(Btn.Ready);
                         }
@@ -590,6 +601,7 @@ namespace EveLauncher
                     // 失敗僅記錄不阻擋進遊戲
                     try { SpriteEat.MergePatchDir(_cfg.ClientDir); }
                     catch (Exception sex) { Logger.Error("Sprite 吃檔失敗：" + sex); }
+
                     int code = BootChain.Run(_cfg, pick);
                     Marshal(() => SetStatus("遊戲已結束（結束碼 " + code + "）。"));
                 }
@@ -735,6 +747,7 @@ namespace EveLauncher
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
             if (_probeTimer != null) { _probeTimer.Stop(); _probeTimer.Dispose(); _probeTimer = null; }
+            if (_animTimer != null) { _animTimer.Stop(); _animTimer.Dispose(); _animTimer = null; }
             base.OnFormClosed(e);
         }
 
