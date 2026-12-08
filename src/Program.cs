@@ -705,7 +705,10 @@ namespace EveLauncher
                     byte[] iconData = new byte[] { 0x54, 0x42, 0x54, 0x01, 0x02, 0x03 };
                     File.WriteAllBytes(Path.Combine(sprPatchDir, "15818.tbt"), iconData);
                     bool sprOk = SpriteEat.MergePatchDir(sprRoot) == 1;
-                    var sprIdx = SpriteEat.ReadIdx(Path.Combine(sprRoot, "Sprite.idx"));
+                    string sprIdxPath = Path.Combine(sprRoot, "Sprite.idx");
+                    byte[] sprIdxBytes = File.ReadAllBytes(sprIdxPath);
+                    sprOk = sprOk && sprIdxBytes.Length == 32 && sprIdxBytes[27] == 0;
+                    var sprIdx = SpriteEat.ReadIdx(sprIdxPath);
                     sprOk = sprOk && sprIdx.Count == 1 && sprIdx[0].Name == "15818.tbt";
                     if (sprOk)
                     {

@@ -20,6 +20,7 @@ namespace EveLauncher
     internal static class SpriteEat
     {
         private const int MaxPakNameBytes = 19;
+        private const int PakNameFieldBytes = MaxPakNameBytes + 1;
         private const string PatchDirName = "sprite_patch";
         private const string TargetIdxName = "Sprite.idx";
         private const string TargetPakName = "Sprite.pak";
@@ -77,7 +78,7 @@ namespace EveLauncher
                 {
                     byte[] nameBytes = Encoding.ASCII.GetBytes(e.Name ?? "");
                     if (nameBytes.Length > MaxPakNameBytes) nameBytes = new byte[MaxPakNameBytes];
-                    var padded = new byte[MaxPakNameBytes];
+                    var padded = new byte[PakNameFieldBytes];
                     Buffer.BlockCopy(nameBytes, 0, padded, 0, nameBytes.Length);
                     bw.Write(e.Offset);
                     bw.Write(padded);
