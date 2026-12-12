@@ -8,6 +8,7 @@
 *.exe
 !/LinLauncher.exe
 *.dll
+!/MoveSmooth.R4.dll
 *.dat
 *.bin
 *.pak
