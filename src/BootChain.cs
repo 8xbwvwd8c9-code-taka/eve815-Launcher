@@ -284,6 +284,23 @@ namespace EveLauncher
                 if (cfg.OvInject != "0")
                     VerifyInjection((int)pi.dwProcessId);
 
+                if (cfg.OvInject != "0")
+                {
+                    string cameraDll = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "MoveSmooth.R4.dll");
+                    if (File.Exists(cameraDll))
+                    {
+                        try
+                        {
+                            Logger.Info("加载 R4 移动视角组件");
+                            InjectDll((int)pi.dwProcessId, cameraDll);
+                        }
+                        catch (Exception ex)
+                        {
+                            Logger.Warn("R4 移动视角组件加载失败：" + ex.Message);
+                        }
+                    }
+                }
+
                 // 5a. 客户端补丁（等壳解开后再写；失败时停止客户端）
                 if (cfg.PatchEnable)
                 {

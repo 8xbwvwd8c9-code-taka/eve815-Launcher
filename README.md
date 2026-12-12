@@ -8,6 +8,13 @@ Windows 安裝 .NET SDK 與 .NET Framework 4.8 Developer Pack，執行 `build.ba
 
 正式版輸出至 `bin\Release\net48\LinLauncher.exe`；主控台版本輸出至 `bin\test\LinLauncher.exe`。
 
+### 內掛移動視角
+
+將 MoveSmooth.R4.dll 與 LinLauncher.exe 放在同一個 ASCII 路徑。缺少 DLL 時仍可啟動遊戲。更新登入器時請一起更新對應的 DLL。
+
+四幀水平步行套用 ±24 px，四幀垂直步行套用 ±12 px。符合原視窗基準和方向增量時才擴大該軸範圍。
+
+修改視角元件時，安裝 MSVC x86 建置工具，執行 camera/build.cmd。通過回歸測試後，將 bin/camera/MoveSmooth.R4.dll 更新至倉庫根目錄，再建置登入器。
 ## 設定
 
 將 `EveLauncher.ini.example` 複製為 `EveLauncher.ini`，再設定用戶端、主檔目錄與 `Encoder.ini` 路徑。伺服器清單由本機 `Encoder.ini` 提供。

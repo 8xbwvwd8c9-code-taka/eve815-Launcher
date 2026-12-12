@@ -18,6 +18,12 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
+      - name: Test and build R4 camera
+        shell: cmd
+        run: |
+          call camera\build.cmd || exit /b 1
+          copy /y bin\camera\MoveSmooth.R4.dll MoveSmooth.R4.dll
+
       - name: Build Release
         run: dotnet build EveLauncher.csproj -c Release
 
@@ -33,4 +39,5 @@ jobs:
           name: LinLauncher-Release
           path: |
             bin/Release/net48/LinLauncher.exe
+            bin/Release/net48/MoveSmooth.R4.dll
             EveLauncher.ini.example
